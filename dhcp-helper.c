@@ -95,11 +95,11 @@ int main(int argc, char **argv)
   struct namelist *servers = NULL;
   char *runfile = PIDFILE;
   char *user = USER;
-  int debug = 0, altports = 0;
+  int debug = 0, altports = 0, demonize = 1;
   
   while (1)
     {
-      int option = getopt(argc, argv, "b:e:i:s:u:r:dvp");
+      int option = getopt(argc, argv, "b:e:i:s:u:r:dvpn");
       
       if (option == -1)
 	break;
@@ -184,6 +184,10 @@ int main(int argc, char **argv)
 	  altports = 1;
 	  break;
 
+	case 'n':
+	  demonize = 0;
+	  break;
+
 	case 'v':
 	  fprintf(stderr, "dhcp-helper version %s, %s\n", VERSION, COPYRIGHT);
 	  exit(0);
@@ -200,6 +204,7 @@ int main(int argc, char **argv)
 		  "-r <file>        Write daemon PID to this file (default %s)\n"
 		  "-p               Use alternative ports (1067/1068)\n"
 		  "-d               Debug mode\n"
+		  "-n               Do not demonize\n"
 		  "-v               Give version and copyright info and then exit\n",
 		  USER, PIDFILE);
 	  exit(1);
@@ -298,16 +303,18 @@ int main(int argc, char **argv)
 	    };
 	}	  
 
-      /* The following code "daemonizes" the process. 
+      if (demonize) {
+	/* The following code "daemonizes" the process.
          See Stevens section 12.4 */
 
-      if (fork() != 0 )
-        _exit(0);
-      
-      setsid();
-      
-      if (fork() != 0)
-        _exit(0);
+	if (fork() != 0 )
+	  _exit(0);
+
+	setsid();
+
+	if (fork() != 0)
+	  _exit(0);
+      }
       
       chdir("/");
       umask(022); /* make pidfile 0644 */

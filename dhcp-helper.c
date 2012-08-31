@@ -16,8 +16,6 @@
 
 /* Author's email: simon@thekelleys.org.uk */
 
-#define VERSION "1.1"
-
 #define COPYRIGHT "Copyright (C) 2004-2012 Simon Kelley" 
 
 #include <sys/socket.h>

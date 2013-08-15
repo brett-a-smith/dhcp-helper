@@ -350,7 +350,6 @@ int main(int argc, char **argv)
   
   while (1) {
     int iface_index;
-    struct in_addr iface_addr;
     struct interface *iface;
     ssize_t sz;
     struct msghdr msg;
@@ -408,12 +407,6 @@ int main(int argc, char **argv)
     if (!(ifr.ifr_ifindex = iface_index) || ioctl(fd, SIOCGIFNAME, &ifr) == -1)
       continue;
     	 
-    ifr.ifr_addr.sa_family = AF_INET;
-    if (ioctl(fd, SIOCGIFADDR, &ifr) == -1)
-      continue;
-    else
-      iface_addr = ((struct sockaddr_in *) &ifr.ifr_addr)->sin_addr;
-    
     /* last ditch loop squashing. */
     if ((packet->hops++) > 20)
       continue;
@@ -463,9 +456,30 @@ int main(int argc, char **argv)
 	else
 	  {
 	    /* plug in our address */
-	    packet->giaddr = iface_addr;
+	    struct in_addr iface_addr;
+	    ifr.ifr_addr.sa_family = AF_INET;
+	    if (ioctl(fd, SIOCGIFADDR, &ifr) == -1)
+	      continue;
+	    
+	    iface_addr = packet->giaddr = ((struct sockaddr_in *) &ifr.ifr_addr)->sin_addr;
+	    /* build address->interface index table for returning answers */
+	    for (iface = ifaces; iface; iface = iface->next)
+	      if (iface->addr.s_addr == iface_addr.s_addr)
+		{
+		  iface->index = iface_index;
+		  break;
+		}
+	    
+	    /* not there, add a new entry */
+	    if (!iface && (iface = malloc(sizeof(struct interface))))
+	      {
+		iface->next = ifaces;
+		ifaces = iface;
+		iface->addr = iface_addr;
+		iface->index = iface_index;
+	      }
 	  }
-
+	
 	/* send to all configured servers. */
 	for (tmp = servers; tmp; tmp = tmp->next)
 	  {
@@ -483,23 +497,6 @@ int main(int argc, char **argv)
 	    saddr.sin_port = htons(altports ? DHCP_SERVER_ALTPORT : DHCP_SERVER_PORT);
 	    while(sendto(fd, packet, sz, 0, (struct sockaddr *)&saddr, sizeof(saddr)) == -1 &&
 		  errno == EINTR);
-	  }
-
-	/* build address->interface index table for returning answers */
-	for (iface = ifaces; iface; iface = iface->next)
-	  if (iface->addr.s_addr == iface_addr.s_addr)
-	    {
-	      iface->index = iface_index;
-	      break;
-	    }
-
-	/* not there, add a new entry */
-	if (!iface && (iface = malloc(sizeof(struct interface))))
-	  {
-	    iface->next = ifaces;
-	    ifaces = iface;
-	    iface->addr = iface_addr;
-	    iface->index = iface_index;
 	  }
       }
     else if (packet->op == BOOTREPLY)

@@ -1,3 +1,15 @@
+dhcp-helper (1.1-3) unstable; urgency=low
+
+  * More reproducibility work.
+
+ -- Simon Kelley <simon@thekelleys.org.uk>  Sat, 06 Jun 2015 20:39:33 +0000
+
+dhcp-helper (1.1-2) unstable; urgency=low
+
+  * Make build reproducible. (closes: #777308)
+
+ -- Simon Kelley <simon@thekelleys.org.uk>  Mon, 09 Feb 2015 12:11:26 +0000
+
 dhcp-helper (1.1-1) unstable; urgency=low
 
   * New upstream.

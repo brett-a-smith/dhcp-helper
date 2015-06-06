@@ -15,6 +15,7 @@ CFLAGS = $(shell export DEB_BUILD_OPTIONS=$(DEB_BUILD_OPTIONS); dpkg-buildflags 
 CFLAGS += $(shell dpkg-buildflags --get CPPFLAGS)
 CFLAGS += $(shell dpkg-buildflags --get LDFLAGS)
 CFLAGS += -Wall -W
+BUILD_DATE := $(shell dpkg-parsechangelog --show-field Date)
 
 build:
 	$(checkdir)
@@ -53,18 +54,19 @@ endif
 	install -m 644 debian/default debian/tmp/etc/default/dhcp-helper
 ifeq (,$(findstring nodocs,$(DEB_BUILD_OPTIONS)))
 	cp CHANGELOG debian/tmp/usr/share/doc/$(package)/changelog
-	gzip -9 debian/tmp/usr/share/doc/$(package)/changelog
+	gzip -9n debian/tmp/usr/share/doc/$(package)/changelog
 	cp README debian/tmp/usr/share/doc/$(package)/README
-	gzip -9 debian/tmp/usr/share/doc/$(package)/README
+	gzip -9n debian/tmp/usr/share/doc/$(package)/README
 endif
 	cp debian/changelog debian/tmp/usr/share/doc/$(package)/changelog.Debian
-	gzip -9 debian/tmp/usr/share/doc/$(package)/changelog.Debian
+	gzip -9n debian/tmp/usr/share/doc/$(package)/changelog.Debian
 	cp debian/copyright debian/tmp/usr/share/doc/$(package)/copyright
 	cp dhcp-helper.8 debian/tmp/usr/share/man/man8
-	gzip -9 debian/tmp/usr/share/man/man8/dhcp-helper.8
-	cd debian/tmp && find . -type f ! -regex '.*DEBIAN/.*' -printf '%P\0' | xargs -r0 md5sum > DEBIAN/md5sums
+	gzip -9n debian/tmp/usr/share/man/man8/dhcp-helper.8
+	cd debian/tmp && find . -type f ! -regex '.*DEBIAN/.*' -printf '%P\0' | LC_ALL=C sort -z | xargs -r0 md5sum > DEBIAN/md5sums
 	dpkg-shlibdeps debian/tmp/usr/sbin/dhcp-helper
 	dpkg-gencontrol -isp
+	find debian/tmp -depth -newermt '$(BUILD_DATE)' -print0 | xargs -0r touch --no-dereference --date='$(BUILD_DATE)'
 	chown -R root.root debian/tmp
 	chmod -R g-ws debian/tmp
 	dpkg --build debian/tmp ..

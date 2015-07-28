@@ -43,7 +43,8 @@ binary-arch:	checkroot build
 		-d debian/tmp/usr/share/man/man8\
                 -d debian/tmp/etc/init.d\
                 -d debian/tmp/etc/default\
-	        -d debian/tmp/var/run
+		-d debian/tmp/lib/systemd/system\
+		-d debian/tmp/var/run
 	install -m 644 debian/conffiles debian/tmp/DEBIAN
 	install -m 755 debian/postinst debian/postrm debian/prerm debian/tmp/DEBIAN
 	install -m 755 dhcp-helper debian/tmp/usr/sbin
@@ -52,6 +53,7 @@ ifeq (,$(findstring nostrip,$(DEB_BUILD_OPTIONS)))
 endif
 	install -m 755 debian/init debian/tmp/etc/init.d/dhcp-helper
 	install -m 644 debian/default debian/tmp/etc/default/dhcp-helper
+	install -m 644 debian/systemd.service debian/tmp/lib/systemd/system/dhcp-helper.service
 ifeq (,$(findstring nodocs,$(DEB_BUILD_OPTIONS)))
 	cp CHANGELOG debian/tmp/usr/share/doc/$(package)/changelog
 	gzip -9n debian/tmp/usr/share/doc/$(package)/changelog

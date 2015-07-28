@@ -1,6 +1,7 @@
 dhcp-helper (1.2-1) unstable; urgency=low
 
   * New upstream.
+  * Add systemd unit file.
 	
  -- Simon Kelley <simon@thekelleys.org.uk>  Wed, 26 Jun 2012 20:40:36 +0000
 

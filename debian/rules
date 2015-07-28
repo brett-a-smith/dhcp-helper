@@ -67,7 +67,7 @@ endif
 	gzip -9n debian/tmp/usr/share/man/man8/dhcp-helper.8
 	cd debian/tmp && find . -type f ! -regex '.*DEBIAN/.*' -printf '%P\0' | LC_ALL=C sort -z | xargs -r0 md5sum > DEBIAN/md5sums
 	dpkg-shlibdeps debian/tmp/usr/sbin/dhcp-helper
-	dpkg-gencontrol -isp
+	dpkg-gencontrol
 	find debian/tmp -depth -newermt '$(BUILD_DATE)' -print0 | xargs -0r touch --no-dereference --date='$(BUILD_DATE)'
 	chown -R root.root debian/tmp
 	chmod -R g-ws debian/tmp

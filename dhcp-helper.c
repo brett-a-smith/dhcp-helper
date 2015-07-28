@@ -302,43 +302,48 @@ int main(int argc, char **argv)
 	      exit(1);
 	    };
 	}	  
-
+      
+      if (chdir("/") == -1)
+	{
+	  perror("dhcp-helper: cannot change directory");
+	   exit(1);
+	}
+      
       if (demonize) {
 	/* The following code "daemonizes" the process.
-         See Stevens section 12.4 */
-
+	   See Stevens section 12.4 */
+	
 	if (fork() != 0 )
 	  _exit(0);
-
+	
 	setsid();
-
+	
 	if (fork() != 0)
 	  _exit(0);
       }
       
-      chdir("/");
       umask(022); /* make pidfile 0644 */
       
       /* write pidfile _after_ forking ! */
       if ((pidfile = fopen(runfile, "w")))
-        {
-          fprintf(pidfile, "%d\n", (int) getpid());
-          fclose(pidfile);
+	{
+	  fprintf(pidfile, "%d\n", (int) getpid());
+	  fclose(pidfile);
         }
       
       umask(0);
-
+      
       for (i=0; i<64; i++)        
 	if (i != fd)
 	  close(i);
-
+      
       if (getuid() == 0)
 	{
 	  setgroups(0, &dummy);
 	  
 	  if ((gp = getgrgid(ent_pw->pw_gid)))
-	    setgid(gp->gr_gid);
-	  setuid(ent_pw->pw_uid); 
+	    i = setgid(gp->gr_gid);
+	  i = setuid(ent_pw->pw_uid); 
 	  
 	  data->effective = data->permitted = 1 << CAP_NET_ADMIN;
 	  data->inheritable = 0;

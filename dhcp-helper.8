@@ -43,7 +43,20 @@ flags.
 .TP
 .B \-e <interface>
 Specify which local interfaces to exclude.
-.TP 
+.TP
+.B \-a
+Add DHCP Relay Agent Information (Option 82) to requests from directly
+connected clients. The RFC 3527 Link Selection suboption (5) carries the
+IPv4 address of the receiving interface, identifying the original client
+subnet. The server must support link selection and have a scope for that
+subnet. The giaddr field still contains the receiving interface address,
+and the server must be able to route replies to that address. This does
+not preserve the original IP/UDP source address.
+Option 82 is removed from replies before delivery to clients. Requests
+with an existing nonzero giaddr are forwarded unchanged. Direct client
+requests already containing Option 82, or containing malformed DHCP
+options, are discarded. BOOTP packets remain unchanged.
+.TP
 .B \-p
 Use alternative ports (1067/1068) for the DHCP client and server.
 .TP

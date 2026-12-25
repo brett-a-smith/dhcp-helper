@@ -11,3 +11,28 @@ if it is generally useful to others.
 Simon Kelley  <simon@thekelleys.org.uk>
 
 
+Option 82 subnet selection
+--------------------------
+Relay client traffic from a specific interface to a remote DHCP server with:
+
+  dhcp-helper -a -i eth0 -s 192.0.2.10
+
+Replace eth0 and 192.0.2.10 with your client-facing interface and DHCP server.
+The -a option adds Option 82 with RFC 3527 Link Selection (suboption 5),
+containing the IPv4 address of the receiving interface. The DHCP server
+must support this suboption and have a scope for the client subnet. This
+identifies the client's link; it does not preserve the IP/UDP source address.
+giaddr remains the client-facing interface address, which the server must
+be able to route replies to. Option 82 is removed from replies to clients.
+
+Requests already forwarded by another relay retain their giaddr and options.
+For a client -> relay A -> relay B -> server chain, A adds the original
+client link and B preserves it. The server replies to A's giaddr; it must
+have a route to A. Replies do not automatically traverse the request's
+relay chain in reverse. The packet tests cover three successive relays,
+loop rejection, and removal of Option 82 at the client-facing relay.
+With -a, directly attached clients supplying Option 82 are rejected, as are
+malformed DHCP options. BOOTP packets are forwarded without adding options.
+Without -a, existing forwarding behavior is unchanged.
+
+Run packet-level regression tests with `make test`.

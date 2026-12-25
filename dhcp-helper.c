@@ -35,6 +35,7 @@
 #include <pwd.h>
 #include <grp.h>
 #include <netdb.h>
+#include <arpa/inet.h>
 #include <linux/types.h>
 #include <linux/capability.h>
 /* There doesn't seem to be a universally-available 
@@ -83,6 +84,138 @@ struct dhcp_packet_with_opts{
 };
 
 
+/* Validate a DHCP option area before changing it. Option 82 is only added
+   to the main option area; overloaded file/sname areas are checked too. */
+static int option_area(unsigned char *opts, size_t len, int remove,
+                       int *relay, int *overload, size_t *end)
+{
+  size_t i = 0;
+  while (i < len)
+    {
+      unsigned int code = opts[i], n;
+      if (code == 255)
+        {
+          if (end)
+            *end = i;
+          return 1;
+        }
+      if (code == 0)
+        { i++; continue; }
+      if (len - i < 2 || (n = opts[i + 1]) > len - i - 2)
+        return 0;
+      if (code == 52 && overload)
+        {
+          if (n != 1 || opts[i + 2] == 0 || opts[i + 2] > 3)
+            return 0;
+          *overload |= opts[i + 2];
+        }
+      if (code == 82)
+        {
+          *relay = 1;
+          if (remove)
+            {
+              memmove(opts + i, opts + i + n + 2, len - i - n - 2);
+              memset(opts + len - n - 2, 0, n + 2);
+              continue;
+            }
+        }
+      i += n + 2;
+    }
+  return 0; /* DHCP options must have an END marker. */
+}
+
+/* Return 0 for malformed/untrusted DHCP, 1 for DHCP or unchanged BOOTP.
+   giaddr is deliberately left intact: it still routes replies to the relay. */
+static int relay_options(struct dhcp_packet **packet, size_t *capacity,
+                         ssize_t *length, struct in_addr link, int reply)
+{
+  static const unsigned char cookie[] = { 99, 130, 83, 99 };
+  struct dhcp_packet *p = *packet;
+  unsigned char *opts = (unsigned char *)(p + 1);
+  size_t base = sizeof(*p) + sizeof(cookie), end = 0, needed;
+  int relay = 0, overload = 0;
+
+  if ((size_t)*length < base || memcmp(opts, cookie, sizeof(cookie)) != 0)
+    return 1; /* BOOTP has no DHCP options. */
+  opts += sizeof(cookie);
+  if (!option_area(opts, *length - base, 0, &relay, &overload, &end) ||
+      ((overload & 1) && !option_area(p->file, sizeof(p->file), 0, &relay, NULL, NULL)) ||
+      ((overload & 2) && !option_area(p->sname, sizeof(p->sname), 0, &relay, NULL, NULL)))
+    return 0;
+
+  if (reply)
+    {
+      option_area(opts, *length - base, 1, &relay, NULL, NULL);
+      if (overload & 1)
+        option_area(p->file, sizeof(p->file), 1, &relay, NULL, NULL);
+      if (overload & 2)
+        option_area(p->sname, sizeof(p->sname), 1, &relay, NULL, NULL);
+      return 1;
+    }
+
+  /* Do not trust relay information supplied on a directly attached link. */
+  if (relay)
+    return 0;
+  needed = base + end + 9; /* option header, suboption 5, IPv4, END */
+  if (needed > 65507)
+    return 0;
+  if (needed > *capacity)
+    {
+      struct dhcp_packet *newbuf = realloc(p, needed);
+      if (!newbuf)
+        return 0;
+      *packet = p = newbuf;
+      *capacity = needed;
+      opts = (unsigned char *)(p + 1) + sizeof(cookie);
+    }
+  opts[end++] = 82;
+  opts[end++] = 6;
+  opts[end++] = 5; /* RFC 3527 link selection */
+  opts[end++] = 4;
+  memcpy(opts + end, &link.s_addr, 4);
+  opts[end + 4] = 255;
+  if (needed > (size_t)*length)
+    *length = needed;
+  return 1;
+}
+
+
+/* Shared request path for the daemon and packet-level relay-chain tests.
+   A nonzero giaddr belongs to the first relay, not the receiving subnet. */
+static int relay_request(struct dhcp_packet **packet, size_t *capacity,
+                         ssize_t *length, struct in_addr link, int option82,
+                         struct interface **ifaces, int iface_index)
+{
+  struct interface *iface;
+
+  if ((*packet)->giaddr.s_addr)
+    {
+      for (iface = *ifaces; iface; iface = iface->next)
+        if (iface->addr.s_addr == (*packet)->giaddr.s_addr)
+          return 0; /* Request has looped back to its originating relay. */
+      return 1;
+    }
+
+  if (option82 && !relay_options(packet, capacity, length, link, 0))
+    return 0;
+  (*packet)->giaddr = link;
+
+  for (iface = *ifaces; iface; iface = iface->next)
+    if (iface->addr.s_addr == link.s_addr)
+      break;
+  if (!iface)
+    {
+      if (!(iface = malloc(sizeof(*iface))))
+        return 0;
+      iface->next = *ifaces;
+      *ifaces = iface;
+      iface->addr = link;
+    }
+  iface->index = iface_index;
+  return 1;
+}
+
+
 int main(int argc, char **argv)
 {
   int fd = -1, oneopt = 1, mtuopt = IP_PMTUDISC_DONT;
@@ -95,11 +228,11 @@ int main(int argc, char **argv)
   struct namelist *servers = NULL;
   char *runfile = PIDFILE;
   char *user = USER;
-  int debug = 0, altports = 0, demonize = 1;
+  int debug = 0, altports = 0, demonize = 1, option82 = 0;
   
   while (1)
     {
-      int option = getopt(argc, argv, "b:e:i:s:u:r:dvpn");
+      int option = getopt(argc, argv, "b:e:i:s:u:r:advpn");
       
       if (option == -1)
 	break;
@@ -116,8 +249,20 @@ int main(int argc, char **argv)
 		exit(1);
 	      }
 	    
-	    strncpy(new->name, optarg, IF_NAMESIZE);
-	    strncpy(ifr.ifr_name, optarg, IF_NAMESIZE);
+            /* Interface names need room for the terminating null byte.
+               Server hostnames are resolved separately and need not fit. */
+            new->name[0] = '\0';
+            if (option != 's')
+              {
+                size_t name_len = strlen(optarg);
+                if (name_len >= sizeof(new->name))
+                  {
+                    fprintf(stderr, "dhcp-helper: interface name too long: %s\n", optarg);
+                    exit(1);
+                  }
+                memcpy(new->name, optarg, name_len + 1);
+                memcpy(ifr.ifr_name, optarg, name_len + 1);
+              }
 	    new->addr.s_addr = 0;
 
 	    if (option == 's')
@@ -131,11 +276,6 @@ int main(int argc, char **argv)
 		  }
 		new->addr = *((struct in_addr *)e->h_addr);
 	      } 
-	    else if (strlen(optarg) > IF_NAMESIZE)
-	      {
-		fprintf(stderr, "dhcp-helper: interface name too long: %s\n", optarg);
-		exit(1);
-	      }
 	    else if ((fd == -1 && (fd = socket(PF_INET, SOCK_DGRAM, 0)) == -1) ||
 		     ioctl (fd, SIOCGIFFLAGS, &ifr) == -1)
 	      {
@@ -176,6 +316,10 @@ int main(int argc, char **argv)
 	    strcpy(runfile, optarg);
 	  break;
 	  
+	case 'a':
+	  option82 = 1;
+	  break;
+
 	case 'd':
 	  debug = 1;
 	  break;
@@ -202,6 +346,7 @@ int main(int argc, char **argv)
 		  "-e <interface>   Do not listen for DHCP requests on <interface>\n"
 		  "-u <user>        Change to user <user> (defaults to %s)\n"
 		  "-r <file>        Write daemon PID to this file (default %s)\n"
+		  "-a               Add Option 82 link selection for the original subnet\n"
 		  "-p               Use alternative ports (1067/1068)\n"
 		  "-d               Debug mode\n"
 		  "-n               Do not demonize\n"
@@ -448,43 +593,24 @@ int main(int argc, char **argv)
 	      continue;
 	  }
 	
-	/* already gatewayed ? */
-	if (packet->giaddr.s_addr)
-	  {
-	    /* if so check if by us, to stomp on loops. */
-	    for (iface = ifaces; iface; iface = iface->next)
-	      if (iface->addr.s_addr == packet->giaddr.s_addr)
-		break;
-	    if (iface)
-	      continue;
-	  }
-	else
-	  {
-	    /* plug in our address */
-	    struct in_addr iface_addr;
-	    ifr.ifr_addr.sa_family = AF_INET;
-	    if (ioctl(fd, SIOCGIFADDR, &ifr) == -1)
-	      continue;
-	    
-	    iface_addr = packet->giaddr = ((struct sockaddr_in *) &ifr.ifr_addr)->sin_addr;
-	    /* build address->interface index table for returning answers */
-	    for (iface = ifaces; iface; iface = iface->next)
-	      if (iface->addr.s_addr == iface_addr.s_addr)
-		{
-		  iface->index = iface_index;
-		  break;
-		}
-	    
-	    /* not there, add a new entry */
-	    if (!iface && (iface = malloc(sizeof(struct interface))))
-	      {
-		iface->next = ifaces;
-		ifaces = iface;
-		iface->addr = iface_addr;
-		iface->index = iface_index;
-	      }
-	  }
-	
+        /* Only the first relay selects the client link. Later relays must
+           preserve both giaddr and the original Option 82. */
+        {
+          struct in_addr link;
+          link.s_addr = 0;
+          if (!packet->giaddr.s_addr)
+            {
+              ifr.ifr_addr.sa_family = AF_INET;
+              if (ioctl(fd, SIOCGIFADDR, &ifr) == -1)
+                continue;
+              link = ((struct sockaddr_in *)&ifr.ifr_addr)->sin_addr;
+            }
+          if (!relay_request(&packet, &buf_size, &sz, link, option82,
+                             &ifaces, iface_index))
+            continue;
+          iov.iov_base = packet;
+        }
+
 	/* send to all configured servers. */
 	for (tmp = servers; tmp; tmp = tmp->next)
 	  {
@@ -506,7 +632,10 @@ int main(int argc, char **argv)
       }
     else if (packet->op == BOOTREPLY)
       { 
-	/* packet from server send back to client */	
+	/* packet from server send back to client */
+        if (option82 && !relay_options(&packet, &buf_size, &sz, packet->giaddr, 1))
+          continue;
+        iov.iov_base = packet;
 	saddr.sin_port = htons(altports ? DHCP_CLIENT_ALTPORT : DHCP_CLIENT_PORT);
 	msg.msg_control = NULL;
 	msg.msg_controllen = 0;

@@ -1,3 +1,13 @@
+dhcp-helper (1.2-1+option82.1) unstable; urgency=low
+
+  * Add -a to include Option 82 Link Selection (RFC 3527 suboption 5)
+    in directly connected client requests, identifying the original subnet.
+  * Remove Option 82 from client replies and validate DHCP option fields.
+  * Document Option 82 configuration and add packet-level regression tests,
+    including preservation of the original subnet through multiple relays.
+
+ -- Brett Smith <brett.a.smith@outlook.com>  Fri, 25 Dec 2026 20:04:29 +1100
+
 dhcp-helper (1.2-1) unstable; urgency=low
 
   * New upstream.
